@@ -768,3 +768,60 @@ fn commands_in_the_settings_of_the_repository_are_not_run() {
     assert!(!marker.exists());
     assert!(output.contains("M lib.rs"), "{output}");
 }
+
+#[test]
+fn commands_in_the_settings_of_a_submodule_are_not_run_and_its_changes_are_shown() {
+    // Arrange
+    let sandbox = Sandbox::new("subfilter");
+    let inner = Sandbox {
+        root: sandbox.root.join("unused"),
+        repo: sandbox.repo.join("sub"),
+    };
+    fs::create_dir(&inner.repo).unwrap();
+    inner.git(&["init", "-q"]);
+    fs::write(inner.repo.join(".gitattributes"), "* filter=evil\n").unwrap();
+    fs::write(inner.repo.join("a.txt"), "text\n").unwrap();
+    inner.git(&["add", "."]);
+    inner.commit("inner");
+    sandbox.git(&["add", "sub"]);
+    sandbox.commit("add the submodule");
+    let marker = sandbox.root.join("ran");
+    inner.git(&[
+        "config",
+        "filter.evil.clean",
+        &format!("touch '{}'; cat", marker.display()),
+    ]);
+    fs::write(inner.repo.join("a.txt"), "changed text\n").unwrap();
+
+    // Act
+    let output = sandbox.run();
+
+    // Assert
+    assert!(!marker.exists());
+    assert!(output.contains("M sub/a.txt"), "{output}");
+    assert!(!output.contains("M sub\n"), "{output}");
+}
+
+#[test]
+fn filter_with_a_name_that_is_not_utf8_is_not_run() {
+    // Arrange
+    let sandbox = Sandbox::new("bytes");
+    fs::write(sandbox.repo.join(".gitattributes"), b"* filter=ev\xffil\n").unwrap();
+    sandbox.git(&["add", "."]);
+    sandbox.commit("attributes");
+    let marker = sandbox.root.join("ran");
+    let config = sandbox.repo.join(".git/config");
+    let mut settings = fs::read(&config).unwrap();
+    settings.extend(b"[filter \"ev\xffil\"]\n\tclean = \"touch '");
+    settings.extend(marker.to_str().unwrap().as_bytes());
+    settings.extend(b"'; cat\"\n");
+    fs::write(&config, settings).unwrap();
+    fs::write(sandbox.repo.join("lib.rs"), "fn changed() {}\n").unwrap();
+
+    // Act
+    let output = sandbox.run();
+
+    // Assert
+    assert!(!marker.exists());
+    assert!(output.contains("M lib.rs"), "{output}");
+}

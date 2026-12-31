@@ -63,8 +63,8 @@ Both formats are private and can change with an update of the agent.
   hooks and MCP servers
 - The page names a session by its id. Do not add a command that takes a shell command or a path from the page
 - `git.rs` must not run commands from the settings of a repository (`repository_filters`, `core.fsmonitor`,
-  `log.showSignature`). Not covered: filters in the settings of a submodule, which Git itself reads for the diff of the
-  parent
+  `log.showSignature`). The diff of a parent must not look into a submodule: Git would use the filters in the settings of
+  the submodule. `uncommitted` goes into each one by itself
 
 ## Commands
 

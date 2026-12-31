@@ -28,8 +28,8 @@ const MAX_PROMPT: usize = 160;
 const MAX_QUERIES: usize = 6;
 const MAX_HITS: usize = 8;
 
-/// Tools of Codex that run something. Codex refuses to start with a name it does not know, so a renamed one is noticed.
-const CODEX_TOOLS: [&str; 12] = [
+/// Tools of Codex. Web search is not a feature and is turned off in `run`. Codex refuses to start with a name it does not know, so a renamed one is noticed.
+const CODEX_TOOLS: [&str; 18] = [
     "shell_tool",
     "unified_exec",
     "code_mode_host",
@@ -42,6 +42,12 @@ const CODEX_TOOLS: [&str; 12] = [
     "in_app_browser",
     "multi_agent",
     "multi_agent_v2",
+    "view_image",
+    "image_generation",
+    "browser_use_external",
+    "tool_suggest",
+    "goals",
+    "sleep_tool",
 ];
 
 /// An earlier question of the same chat.
@@ -271,6 +277,8 @@ fn run(agent: Agent, prompt: &str) -> Result<Output> {
             fs::write(&schema_file, schema().to_string())?;
             command.arg("exec");
             command.args(CODEX_TOOLS.iter().flat_map(|tool| ["--disable", tool]));
+            // Text in a conversation could make the agent send other text out in a query
+            command.args(["--strict-config", "-c", "web_search=\"disabled\"", "--json"]);
             command.args([
                 "--ephemeral",
                 "--ignore-user-config",
@@ -306,9 +314,24 @@ fn run(agent: Agent, prompt: &str) -> Result<Output> {
             );
             answer["structured_output"].clone()
         }
-        Agent::Codex => serde_json::from_slice(&fs::read(&answer_file).context("`codex` gave no answer")?)?,
+        Agent::Codex => {
+            ensure!(
+                !used_a_tool(&stdout),
+                "`codex` used a tool, which it must not; its answer is dropped"
+            );
+            serde_json::from_slice(&fs::read(&answer_file).context("`codex` gave no answer")?)?
+        }
     };
     serde_json::from_value(output).with_context(|| format!("`{name}` answered in an unexpected form"))
+}
+
+/// Notices a tool that a new version of Codex adds and `CODEX_TOOLS` does not name.
+fn used_a_tool(events: &str) -> bool {
+    let events = events
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok());
+    let mut kinds = events.filter_map(|event| event["item"]["type"].as_str().map(str::to_string));
+    kinds.any(|kind| !matches!(kind.as_str(), "agent_message" | "reasoning" | "error"))
 }
 
 fn finish(mut command: Command, input: &str, name: &str) -> Result<String> {
@@ -361,4 +384,17 @@ pub fn default_agent() -> Result<Agent> {
         .first()
         .copied()
         .context("neither `claude` nor `codex` is installed")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn events_of_a_tool_are_noticed() {
+        let event = |kind: &str| format!("{}\n", json!({"type": "item.completed", "item": {"type": kind}}));
+
+        assert!(!used_a_tool(&(event("reasoning") + &event("agent_message"))));
+        assert!(used_a_tool(&(event("agent_message") + &event("web_search"))));
+    }
 }

@@ -1,7 +1,9 @@
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
 use std::fs;
+use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
 use std::time::UNIX_EPOCH;
 
 use anyhow::{Context, Result, bail};
@@ -65,35 +67,8 @@ pub fn git(dir: &Path, args: &[&str]) -> Result<String> {
 }
 
 /// `config` replaces settings of the repository for this one call.
-fn git_with_config(dir: &Path, args: &[&str], config: &[(String, &str)]) -> Result<String> {
-    // Through the environment, because a name with `=` in it cannot be given with `-c`
-    let settings = config.iter().enumerate().flat_map(|(index, (name, value))| {
-        [
-            (format!("GIT_CONFIG_KEY_{index}"), name.as_str()),
-            (format!("GIT_CONFIG_VALUE_{index}"), *value),
-        ]
-    });
-    let output = Command::new("git")
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("GIT_CONFIG_COUNT", config.len().to_string())
-        .envs(settings)
-        // The error text is compared in `is_repository`
-        .env("LC_ALL", "C")
-        // 調べるだけのツールなので、リポジトリの設定に書かれたコマンドを動かさない
-        .args([
-            "-c",
-            "core.quotePath=false",
-            "-c",
-            "core.fsmonitor=false",
-            // Would run the program in gpg.program
-            "-c",
-            "log.showSignature=false",
-            "-C",
-        ])
-        .arg(dir)
-        .args(args)
-        .output()
-        .context("failed to run git")?;
+fn git_with_config(dir: &Path, args: &[&str], config: &[(OsString, &str)]) -> Result<String> {
+    let output = run(dir, args, config)?;
     if !output.status.success() {
         bail!(
             "git {}: {}",
@@ -102,6 +77,29 @@ fn git_with_config(dir: &Path, args: &[&str], config: &[(String, &str)]) -> Resu
         );
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+fn run(dir: &Path, args: &[&str], config: &[(OsString, &str)]) -> Result<Output> {
+    let mut command = Command::new("git");
+    // Through the environment, because a name with `=` in it cannot be given with `-c`
+    command.env("GIT_CONFIG_COUNT", config.len().to_string());
+    for (index, (name, value)) in config.iter().enumerate() {
+        command
+            .env(format!("GIT_CONFIG_KEY_{index}"), name)
+            .env(format!("GIT_CONFIG_VALUE_{index}"), value);
+    }
+    command
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        // The error text is compared in `is_repository`
+        .env("LC_ALL", "C")
+        // 調べるだけのツールなので、リポジトリの設定に書かれたコマンドを動かさない
+        .args(["-c", "core.quotePath=false", "-c", "core.fsmonitor=false"])
+        // Would run the program in gpg.program
+        .args(["-c", "log.showSignature=false", "-C"])
+        .arg(dir)
+        .args(args)
+        .output()
+        .context("failed to run git")
 }
 
 /// False outside a repository. Other failures (no `git`, a folder owned by someone else) stay errors.
@@ -317,43 +315,65 @@ fn diff(dir: &Path, revisions: &[&str]) -> Result<String> {
         "--no-color",
         "--no-ext-diff",
         "--no-textconv",
-        "--ignore-submodules=none",
+        // With `none`, Git reads the working tree of a submodule with the filters in the settings of that submodule.
+        // `uncommitted` goes into each submodule itself
+        "--ignore-submodules=dirty",
         "--no-renames",
         "--src-prefix=a/",
         "--dst-prefix=b/",
     ];
     args.extend(revisions);
     args.push("--");
-    git_with_config(dir, &args, &repository_filters(dir))
+    git_with_config(dir, &args, &repository_filters(dir)?)
 }
 
 /// Turns off the filters that the repository itself defines: a diff of the working tree runs their commands.
 /// Filters in the user's own settings, such as Git LFS, stay on.
-fn repository_filters(dir: &Path) -> Vec<(String, &'static str)> {
-    let names = ["--local", "--worktree"].into_iter().filter_map(|scope| {
-        git(
-            dir,
-            &[
-                "config",
-                scope,
-                "--includes",
-                "--name-only",
-                "-z",
-                "--get-regexp",
-                r"^filter\.",
-            ],
-        )
-        .ok()
-    });
-    let drivers: HashSet<String> = names
-        .collect::<String>()
-        .split('\0')
-        .filter_map(|name| Some(name.rsplit_once('.')?.0.to_string()))
+fn repository_filters(dir: &Path) -> Result<Vec<(OsString, &'static str)>> {
+    const NOTHING_FOUND: i32 = 1;
+    let args = [
+        "config",
+        "--includes",
+        "--show-scope",
+        "--name-only",
+        "-z",
+        "--get-regexp",
+        r"^filter\.",
+    ];
+    let output = run(dir, &args, &[])?;
+    // Without the list, the diff could run a filter
+    if !output.status.success() && output.status.code() != Some(NOTHING_FOUND) {
+        bail!(
+            "cannot read the filters: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    // As bytes: a name that is not UTF-8 has to be replaced under exactly that name
+    let fields: Vec<&[u8]> = output.stdout.split(|byte| *byte == 0).collect();
+    let of_repository = fields
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .filter(|pair| matches!(pair[0], b"local" | b"worktree"));
+    let drivers: HashSet<Vec<u8>> = of_repository
+        .filter_map(|pair| Some(pair[1][..memchr::memrchr(b'.', pair[1])?].to_vec()))
         .collect();
     let settings = drivers.into_iter().flat_map(|driver| {
-        [("clean", ""), ("process", ""), ("required", "false")].map(|(key, value)| (format!("{driver}.{key}"), value))
+        [(".clean", ""), (".process", ""), (".required", "false")].map(|(key, value)| {
+            let name = [driver.as_slice(), key.as_bytes()].concat();
+            (OsString::from_vec(name), value)
+        })
     });
-    settings.collect()
+    Ok(settings.collect())
+}
+
+/// The folders of all submodules in the index.
+fn submodules(worktree: &Path) -> Result<Vec<String>> {
+    let listing = git(worktree, &["ls-files", "--stage", "-z"])?;
+    let entries = listing.split('\0').filter(|entry| entry.starts_with("160000 "));
+    Ok(entries
+        .filter_map(|entry| Some(entry.split_once('\t')?.1.to_string()))
+        .collect())
 }
 
 /// worktree の未コミットの変更。submodule の中の変更は `sub/path` の形で含める。
@@ -391,7 +411,18 @@ pub fn uncommitted(worktree: &Path, worktrees: &[Worktree]) -> Result<Vec<FileCh
             ..Default::default()
         });
     }
-    let files = merge_same_path(files);
+    let mut files = merge_same_path(files);
+    // The diff has only the submodules with another commit, not the ones with uncommitted changes
+    for rel in submodules(worktree)? {
+        if worktree.join(&rel).join(".git").exists() && !files.iter().any(|file| file.rel == rel) {
+            files.push(FileChange {
+                rel,
+                status: 'M',
+                is_submodule: true,
+                ..Default::default()
+            });
+        }
+    }
 
     let mut result = Vec::new();
     for mut file in files {
@@ -406,7 +437,7 @@ pub fn uncommitted(worktree: &Path, worktrees: &[Worktree]) -> Result<Vec<FileCh
                 child
             }));
             file.commits = submodule_commits(&path, &file);
-            if !is_clean && file.commits.is_empty() {
+            if file.commits.is_empty() && (!is_clean || file.has_no_lines()) {
                 continue;
             }
             file.added.clear();
