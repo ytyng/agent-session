@@ -1,14 +1,17 @@
 mod gui;
-mod report;
+mod rows;
+mod sigpipe;
 mod style;
+mod work;
 
 use std::path::PathBuf;
 
-use agent_session_core::{git, list, work};
+use agent_session_core::text::display_path;
+use agent_session_core::{git, list, work as core_work};
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
 
-use report::Printer;
+use work::Printer;
 
 /// List the Claude Code / Codex sessions of a folder, and show the command to resume each one.
 ///
@@ -37,7 +40,7 @@ struct Args {
 }
 
 fn main() -> Result<()> {
-    reset_sigpipe();
+    sigpipe::reset();
     let args = Args::parse();
     let folder = args
         .path
@@ -49,18 +52,12 @@ fn main() -> Result<()> {
     }
     if git::is_repository(&folder)? {
         let limit = args.limit.map(|limit| limit as usize);
-        work::analyze(&folder, |report| Printer { report, limit }.print())?;
+        core_work::analyze(&folder, |report| Printer { report, limit }.print())?;
     }
-    report::print_list(&folder, &list::sessions_below(&folder), args.all);
+    println!(
+        "\n{}",
+        work::heading(style::BLUE, &format!("Sessions started in {}", display_path(&folder)))
+    );
+    rows::print_list(&list::sessions_below(&folder), args.all, |session| session, |_| None);
     Ok(())
-}
-
-/// `agent-session-cwd | head` で panic しないように、SIGPIPE を標準の動作に戻す。
-fn reset_sigpipe() {
-    unsafe extern "C" {
-        fn signal(signum: i32, handler: usize) -> usize;
-    }
-    const SIGPIPE: i32 = 13;
-    const SIG_DFL: usize = 0;
-    unsafe { signal(SIGPIPE, SIG_DFL) };
 }

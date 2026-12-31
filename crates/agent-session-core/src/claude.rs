@@ -6,8 +6,10 @@ use std::process::Command;
 use memchr::memmem;
 use serde_json::Value;
 
-use crate::session::Description;
+use crate::conversation::{self, Speaker};
+use crate::session::{Description, Running};
 use crate::shell::{self, Restored, Step};
+use crate::text::printable;
 use crate::trace::{
     Agent, Edit, LineFilter, ShellCommand, Source, Trace, commit_shas, is_session_id, lines_of, parse_time, shown_shas,
     split_diff,
@@ -293,12 +295,13 @@ fn project_dir_name(cwd: &str) -> String {
         .collect()
 }
 
-/// The logs of conversations that may have started in `folder` or below it, without the ones of subagents.
+/// The logs of conversations, without the ones of subagents. With `folder`, only those that may have started in it or
+/// below it.
 /// The folder name of a log loses the difference between `/`, `.` and `-`, so the caller has to compare the cwd too.
-pub fn logs_below(config: &Path, folder: &Path) -> Vec<(String, PathBuf)> {
+pub fn conversation_logs(config: &Path, folder: Option<&Path>) -> Vec<(String, PathBuf)> {
     // Claude Code cuts a long name and adds a hash
     const MAX_NAME: usize = 200;
-    let mut prefix = project_dir_name(&folder.to_string_lossy());
+    let mut prefix = folder.map_or(String::new(), |folder| project_dir_name(&folder.to_string_lossy()));
     prefix.truncate(MAX_NAME);
     let projects = fs::read_dir(config.join("projects")).into_iter().flatten();
     projects
@@ -319,7 +322,7 @@ pub fn describe(
     config: &Path,
     trace_file: &Path,
     session_id: &str,
-    running: &HashMap<String, u64>,
+    running: &HashMap<String, Running>,
 ) -> Option<Description> {
     let projects = config.join("projects");
     let project = trace_file.strip_prefix(&projects).ok()?.components().next()?;
@@ -328,6 +331,7 @@ pub fn describe(
     let project_name = project.as_os_str().to_str()?;
 
     let mut info = Description::default();
+    let mut prompts = 0;
     let mut first_cwd = None;
     let mut home_cwd = None;
     let (mut custom_title, mut ai_title, mut prompt) = (None, None, None);
@@ -336,6 +340,11 @@ pub fn describe(
         let has = |needle: &str| memmem::find(line, needle.as_bytes()).is_some();
         let is_title =
             has("\"type\":\"custom-title\"") || has("\"type\":\"ai-title\"") || has("\"type\":\"last-prompt\"");
+        // Two are enough to tell a conversation from a script
+        if prompts < 2 && has("\"type\":\"user\"") && !has("\"tool_result\"") {
+            let message = conversation::message(Agent::Claude, line);
+            prompts += usize::from(message.is_some_and(|(speaker, _)| speaker == Speaker::Person));
+        }
         // 大きいファイルの全行を JSON として読まないよう、欲しい値がある行だけ読む
         let needs_cwd = home_cwd.is_none() && has("\"cwd\":");
         if !is_title && !needs_cwd {
@@ -358,15 +367,17 @@ pub fn describe(
             info.non_interactive |= record["entrypoint"] == "sdk-cli";
         }
     }
+    // Apps such as Beckwell start `claude` the way a script does, but a person goes on talking in them
+    info.non_interactive &= prompts < 2;
     info.title = custom_title.or(ai_title).or(prompt);
     info.cwd = home_cwd.or(first_cwd);
     info.last_ms = crate::last_timestamp(&data);
-    info.running_pid = running.get(session_id).copied();
+    info.running = running.get(session_id).cloned();
     Some(info)
 }
 
-/// The sessions that are open now, with their pid.
-pub fn running(config: &Path) -> HashMap<String, u64> {
+/// The sessions that are open now.
+pub fn running(config: &Path) -> HashMap<String, Running> {
     let entries = fs::read_dir(config.join("sessions")).into_iter().flatten();
     entries
         .flatten()
@@ -375,6 +386,7 @@ pub fn running(config: &Path) -> HashMap<String, u64> {
             let record: Value = serde_json::from_slice(&fs::read(entry.path()).ok()?).ok()?;
             let id = record["sessionId"].as_str()?.to_string();
             let pid = record["pid"].as_u64()?;
+            let status = record["status"].as_str().map(printable);
             // 再起動の後は同じ pid を別のプロセスが使うので、開始時刻も比べる
             let output = Command::new("ps")
                 .env("TZ", "UTC")
@@ -383,7 +395,7 @@ pub fn running(config: &Path) -> HashMap<String, u64> {
                 .output()
                 .ok()?;
             let started = String::from_utf8_lossy(&output.stdout);
-            (Some(started.trim()) == record["procStart"].as_str()).then_some((id, pid))
+            (Some(started.trim()) == record["procStart"].as_str()).then_some((id, Running { pid, status }))
         })
         .collect()
 }

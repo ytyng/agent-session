@@ -61,12 +61,35 @@ pub struct Repo {
 }
 
 pub fn git(dir: &Path, args: &[&str]) -> Result<String> {
+    git_with_config(dir, args, &[])
+}
+
+/// `config` replaces settings of the repository for this one call.
+fn git_with_config(dir: &Path, args: &[&str], config: &[(String, &str)]) -> Result<String> {
+    // Through the environment, because a name with `=` in it cannot be given with `-c`
+    let settings = config.iter().enumerate().flat_map(|(index, (name, value))| {
+        [
+            (format!("GIT_CONFIG_KEY_{index}"), name.as_str()),
+            (format!("GIT_CONFIG_VALUE_{index}"), *value),
+        ]
+    });
     let output = Command::new("git")
         .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_CONFIG_COUNT", config.len().to_string())
+        .envs(settings)
         // The error text is compared in `is_repository`
         .env("LC_ALL", "C")
         // 調べるだけのツールなので、リポジトリの設定に書かれたコマンドを動かさない
-        .args(["-c", "core.quotePath=false", "-c", "core.fsmonitor=false", "-C"])
+        .args([
+            "-c",
+            "core.quotePath=false",
+            "-c",
+            "core.fsmonitor=false",
+            // Would run the program in gpg.program
+            "-c",
+            "log.showSignature=false",
+            "-C",
+        ])
         .arg(dir)
         .args(args)
         .output()
@@ -301,7 +324,36 @@ fn diff(dir: &Path, revisions: &[&str]) -> Result<String> {
     ];
     args.extend(revisions);
     args.push("--");
-    git(dir, &args)
+    git_with_config(dir, &args, &repository_filters(dir))
+}
+
+/// Turns off the filters that the repository itself defines: a diff of the working tree runs their commands.
+/// Filters in the user's own settings, such as Git LFS, stay on.
+fn repository_filters(dir: &Path) -> Vec<(String, &'static str)> {
+    let names = ["--local", "--worktree"].into_iter().filter_map(|scope| {
+        git(
+            dir,
+            &[
+                "config",
+                scope,
+                "--includes",
+                "--name-only",
+                "-z",
+                "--get-regexp",
+                r"^filter\.",
+            ],
+        )
+        .ok()
+    });
+    let drivers: HashSet<String> = names
+        .collect::<String>()
+        .split('\0')
+        .filter_map(|name| Some(name.rsplit_once('.')?.0.to_string()))
+        .collect();
+    let settings = drivers.into_iter().flat_map(|driver| {
+        [("clean", ""), ("process", ""), ("required", "false")].map(|(key, value)| (format!("{driver}.{key}"), value))
+    });
+    settings.collect()
 }
 
 /// worktree の未コミットの変更。submodule の中の変更は `sub/path` の形で含める。
@@ -378,8 +430,8 @@ fn submodule_commits(submodule: &Path, file: &FileChange) -> Vec<Commit> {
     let sha = |lines: &HashSet<String>| {
         let mut lines = lines.iter();
         lines.find_map(|line| {
-            let sha = line.strip_prefix("Subproject commit ")?;
-            Some(sha.trim_end_matches("-dirty").to_string())
+            let sha = line.strip_prefix("Subproject commit ")?.trim_end_matches("-dirty");
+            is_object_id(sha).then(|| sha.to_string())
         })
     };
     let (Some(old), Some(new)) = (sha(&file.removed), sha(&file.added)) else {
@@ -387,6 +439,11 @@ fn submodule_commits(submodule: &Path, file: &FileChange) -> Vec<Commit> {
     };
     let log = git(submodule, &["log", "--format=%H %at %ct", &new, "--not", &old]);
     log.map_or_else(|_| Vec::new(), |log| parse_commits(&log))
+}
+
+/// The text of a diff can be anything, also something that Git would read as an option.
+fn is_object_id(text: &str) -> bool {
+    matches!(text.len(), 40 | 64) && text.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 fn read_lines(path: &Path) -> HashSet<String> {
@@ -538,6 +595,13 @@ fn parse_hunk_header(line: &str) -> Option<(usize, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn option_is_not_an_object_id() {
+        assert!(is_object_id(&"a1".repeat(20)));
+        assert!(!is_object_id("--output=/tmp/xxxxxxxxxxxxxxxxxxxxxxxxxx"));
+        assert!(!is_object_id("a1b2c3d"));
+    }
 
     #[test]
     fn patch_body_that_looks_like_a_header_stays_in_the_body() {

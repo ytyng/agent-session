@@ -1,3 +1,6 @@
+// Each tool uses only some of the colors
+#![allow(dead_code)]
+
 use std::io::IsTerminal;
 use std::sync::LazyLock;
 

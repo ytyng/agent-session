@@ -1,48 +1,68 @@
 <script lang="ts">
-  import type { Session } from './api';
+  import { agentName, resume, switchTo, type Session } from './api';
   import { exact, when } from './format';
 
-  let { session, reasons = [], share = 0 }: { session: Session; reasons?: string[]; share?: number } = $props();
+  let {
+    session,
+    reasons = [],
+    share = 0,
+    note = null,
+  }: { session: Session; reasons?: string[]; share?: number; note?: string | null } = $props();
 
-  let copied = $state<'yes' | 'failed' | null>(null);
+  let message = $state<{ text: string; isError: boolean } | null>(null);
+  let isBusy = $state(false);
   const command = $derived(session.cd + session.resume);
-  const agent = $derived(session.agent === 'claude' ? 'Claude Code' : 'Codex');
 
-  async function copy() {
+  async function act(work: () => Promise<string>) {
+    isBusy = true;
+    message = null;
     try {
-      await navigator.clipboard.writeText(command);
-      copied = 'yes';
-    } catch {
-      copied = 'failed';
+      message = { text: await work(), isError: false };
+    } catch (error) {
+      message = { text: String(error), isError: true };
     }
-    setTimeout(() => (copied = null), 1500);
+    isBusy = false;
   }
+
+  const open = () =>
+    act(async () => {
+      if (session.running) return switchTo(session);
+      await resume(session);
+      return 'Resumed in a new Terminal window';
+    });
+
+  const copy = () =>
+    act(async () => {
+      await navigator.clipboard.writeText(command);
+      return 'Copied the resume command';
+    });
 </script>
 
 <li>
   <div class="main">
     <div class="title">{session.title ?? '(no title)'}</div>
     <div class="meta">
-      <span class={session.agent}>{agent}{session.non_interactive ? ' (script)' : ''}</span>
+      {#if session.running}<span class="running">● running{session.running.status ? `, ${session.running.status}` : ''}</span>{/if}
+      <span class={session.agent}>{agentName(session.agent)}{session.non_interactive ? ' (script)' : ''}</span>
       {#if session.last_ms}<span title={exact(session.last_ms)}>{when(session.last_ms)}</span>{/if}
       {#if session.folder}<span>{session.folder}</span>{/if}
     </div>
+    {#if note}<div class="snippet">{note}</div>{/if}
     {#if reasons.length}
       <div class="reasons">
         {#if share > 0}<meter value={share} aria-label="Part of the changed lines"></meter>{/if}
         {reasons.join(', ')}
       </div>
     {/if}
-    {#if session.running_pid}
-      <div class="warn">Still running (pid {session.running_pid}): use its window instead of resuming</div>
-    {/if}
     {#if session.folder && !session.folder_exists}
-      <div class="warn">Its folder is gone, so the command resumes in the current folder</div>
+      <div class="warn">Its folder is gone, so it resumes in another one</div>
     {/if}
+    {#if message}<div class={message.isError ? 'warn' : 'reasons'} role="status">{message.text}</div>{/if}
   </div>
-  <button onclick={copy} title={command}>
-    {copied === 'yes' ? 'Copied' : copied === 'failed' ? 'Copy failed' : 'Copy resume command'}
-  </button>
+  <div class="actions">
+    <button onclick={open} disabled={isBusy}>{session.running ? 'Switch to it' : 'Resume in Terminal'}</button>
+    {#if !session.running}<button onclick={copy} disabled={isBusy} title={command}>Copy command</button>{/if}
+  </div>
 </li>
 
 <style>
@@ -90,9 +110,20 @@
     vertical-align: middle;
     margin-right: 4px;
   }
-  button {
+  .running {
+    color: var(--good);
+    font-weight: 600;
+  }
+  .snippet {
+    overflow-wrap: anywhere;
+  }
+  .actions {
     flex: none;
-    width: 180px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  button {
     white-space: nowrap;
   }
 </style>

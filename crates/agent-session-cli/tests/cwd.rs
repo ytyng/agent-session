@@ -747,3 +747,24 @@ fn list_has_sessions_below_the_folder_but_not_beside_it() {
     assert!(output.contains("1 started by a script"), "{output}");
     assert!(all.contains("codex resume script"), "{all}");
 }
+
+#[test]
+fn commands_in_the_settings_of_the_repository_are_not_run() {
+    // Arrange
+    let sandbox = Sandbox::new("filter");
+    fs::write(sandbox.repo.join(".gitattributes"), "* filter=evil\n").unwrap();
+    sandbox.git(&["add", "."]);
+    sandbox.commit("attributes");
+    let marker = sandbox.root.join("ran");
+    let command = format!("touch '{}'; cat", marker.display());
+    sandbox.git(&["config", "filter.evil.clean", &command]);
+    sandbox.git(&["config", "filter.evil.required", "true"]);
+    fs::write(sandbox.repo.join("lib.rs"), "fn changed() {}\n").unwrap();
+
+    // Act
+    let output = sandbox.run();
+
+    // Assert
+    assert!(!marker.exists());
+    assert!(output.contains("M lib.rs"), "{output}");
+}

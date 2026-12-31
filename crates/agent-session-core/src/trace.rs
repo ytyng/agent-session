@@ -7,7 +7,7 @@ use anyhow::Result;
 use crate::git::significant_lines;
 use crate::shell::Step;
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Agent {
     Claude,

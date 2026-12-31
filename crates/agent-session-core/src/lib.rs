@@ -1,13 +1,17 @@
 //! Reads the logs of Claude Code and Codex, without a user interface.
 //! The command line tools and the desktop app are thin layers on top of this.
 
+pub mod ask;
 pub mod claude;
 pub mod codex;
+pub mod conversation;
 pub mod evidence;
 pub mod git;
 pub mod list;
+pub mod search;
 pub mod session;
 mod shell;
+pub mod switch;
 pub mod text;
 pub mod trace;
 pub mod work;

@@ -2,11 +2,12 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use memchr::memmem;
 use serde_json::Value;
 
-use crate::session::Description;
+use crate::session::{Description, Running};
 use crate::shell;
 use crate::trace::{
     Agent, Edit, LineFilter, ShellCommand, Source, Trace, commit_shas, is_session_id, lines_of, shown_shas, split_diff,
@@ -29,7 +30,7 @@ pub fn log_files(home: &Path) -> Vec<PathBuf> {
     files
 }
 
-fn read(file: &Path) -> Option<Vec<u8>> {
+pub(crate) fn read(file: &Path) -> Option<Vec<u8>> {
     let data = fs::read(file).ok()?;
     if file.extension().is_some_and(|ext| ext == "zst") {
         return zstd::decode_all(data.as_slice()).ok();
@@ -216,7 +217,38 @@ pub fn thread_names(home: &Path) -> HashMap<String, String> {
         .collect()
 }
 
-pub fn describe(file: &Path, name: Option<&String>) -> Option<Description> {
+/// The sessions that are open now. Codex writes no list of them, but it keeps the log of an open session open.
+pub fn running() -> HashMap<String, Running> {
+    let output = Command::new("/usr/sbin/lsof")
+        .args(["-w", "-c", "codex", "-Fpn"])
+        .output();
+    let listing = output.map(|output| output.stdout).unwrap_or_default();
+    parse_open_logs(&String::from_utf8_lossy(&listing))
+}
+
+/// `p<pid>` is followed by one `n<path>` for each file of that process.
+fn parse_open_logs(listing: &str) -> HashMap<String, Running> {
+    const ID_LENGTH: usize = 36;
+    let mut pid = None;
+    let mut found = HashMap::new();
+    for line in listing.lines() {
+        if let Some(number) = line.strip_prefix('p') {
+            pid = number.parse().ok();
+        } else if let (Some(path), Some(pid)) = (line.strip_prefix('n'), pid) {
+            let name = path.rsplit('/').next().unwrap_or(path);
+            let stem = name
+                .strip_prefix("rollout-")
+                .and_then(|name| name.strip_suffix(".jsonl"));
+            let id = stem.and_then(|stem| stem.get(stem.len().checked_sub(ID_LENGTH)?..));
+            if let Some(id) = id.filter(|id| is_session_id(id)) {
+                found.insert(id.to_string(), Running { pid, status: None });
+            }
+        }
+    }
+    found
+}
+
+pub fn describe(file: &Path, name: Option<&String>, running: &HashMap<String, Running>) -> Option<Description> {
     let data = read(file)?;
     let meta = session_meta(&data)?;
     let first_prompt = || {
@@ -234,13 +266,28 @@ pub fn describe(file: &Path, name: Option<&String>) -> Option<Description> {
         last_ms: crate::last_timestamp(&data),
         non_interactive: meta["source"] == "exec",
         archived: file.components().any(|part| part.as_os_str() == "archived_sessions"),
-        running_pid: None,
+        running: running.get(meta["id"].as_str()?).cloned(),
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn open_logs_are_read_with_the_process_before_them() {
+        // Arrange
+        let id = "01a252f9-2281-7332-8b48-86b22ffd5c2e";
+        let log = format!("/h/.codex/sessions/2026/12/31/rollout-2026-12-31T10-00-00-{id}.jsonl");
+        let listing = format!("p10\nn/dev/null\np20\nn/h/rollout-x.jsonl\nn{log}\n");
+
+        // Act
+        let found = parse_open_logs(&listing);
+
+        // Assert
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[id].pid, 20);
+    }
 
     #[test]
     fn file_url_is_decoded() {

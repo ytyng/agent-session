@@ -1,50 +1,15 @@
-use std::path::Path;
-
 use agent_session_core::evidence::{Evidence, Target};
 use agent_session_core::git::{self, Branch, FileChange, Worktree};
 use agent_session_core::list::Summary;
 use agent_session_core::text::{count, display_path, printable};
-use agent_session_core::trace::Agent;
 use agent_session_core::work::{Report, reasons};
-use chrono::{Local, TimeZone};
 
+use crate::rows::{print_resume, print_title, when};
 use crate::style::{self, paint};
 
 const MAX_FILES: usize = 8;
 const DEFAULT_LIMIT: usize = 3;
-const DEFAULT_LISTED: usize = 10;
-const MAX_TITLE_CHARS: usize = 70;
 const BAR_CELLS: usize = 16;
-
-/// The sessions started in the folder. Without `all`, only the latest ones that a person talked with.
-pub fn print_list(folder: &Path, sessions: &[Summary], all: bool) {
-    let title = format!("Sessions started in {}", display_path(folder));
-    println!("\n{}", heading(style::BLUE, &title));
-    if sessions.is_empty() {
-        println!("  {}", paint(style::DIM, "none found"));
-        return;
-    }
-    let (talks, scripted): (Vec<_>, Vec<_>) = sessions.iter().partition(|session| all || !session.non_interactive);
-    let limit = if all { talks.len() } else { DEFAULT_LISTED };
-    for (index, session) in talks.iter().take(limit).enumerate() {
-        print_title(index + 1, session);
-        if let Some(folder) = &session.folder {
-            println!("     {}", paint(style::DIM, &format!("in {folder}")));
-        }
-        print_resume(session);
-    }
-    let mut hidden = Vec::new();
-    if talks.len() > limit {
-        hidden.push(format!("{} older", talks.len() - limit));
-    }
-    if !scripted.is_empty() {
-        hidden.push(format!("{} started by a script", scripted.len()));
-    }
-    if !hidden.is_empty() {
-        let note = format!("... {} (use --all)", hidden.join(", "));
-        println!("  {}", paint(style::DIM, &note));
-    }
-}
 
 pub struct Printer<'a> {
     pub report: &'a Report<'a>,
@@ -174,41 +139,6 @@ fn print_session(number: usize, session: &Summary, evidence: &Evidence) {
     print_resume(session);
 }
 
-fn print_title(number: usize, session: &Summary) {
-    let (color, agent) = match (session.agent, session.non_interactive) {
-        (Agent::Claude, false) => (style::CLAUDE, "Claude Code"),
-        (Agent::Claude, true) => (style::CLAUDE, "Claude Code (claude -p)"),
-        (Agent::Codex, false) => (style::CODEX, "Codex"),
-        (Agent::Codex, true) => (style::CODEX, "Codex (codex exec)"),
-    };
-    let title = session.title.as_deref().map_or("(no title)".into(), short_title);
-    println!(
-        "  {} {}  {}",
-        paint(style::BOLD, &format!("{number}.")),
-        paint(color, agent),
-        paint(style::BOLD, &title)
-    );
-    if let Some(at) = session.last_ms {
-        println!("     {}", paint(style::DIM, &format!("last active {}", when(at))));
-    }
-}
-
-fn print_resume(session: &Summary) {
-    if let Some(pid) = session.running_pid {
-        let note = format!("still running (pid {pid}): use its terminal instead of resuming");
-        println!("     {}", paint(style::ALERT, &note));
-    }
-    println!(
-        "     {}{}",
-        paint(style::CYAN, &session.cd),
-        paint(style::COMMAND, &session.resume)
-    );
-    if let (Some(folder), false) = (&session.folder, session.folder_exists) {
-        let note = format!("its folder {folder} is gone, so this resumes in the current folder");
-        println!("     {}", paint(style::YELLOW, &note));
-    }
-}
-
 fn explain(evidence: &Evidence) -> Vec<String> {
     let mut found = reasons(evidence, |number| paint(style::STRONG, &number));
     if found.is_empty() {
@@ -283,27 +213,7 @@ fn branch_note(branch: &Branch) -> String {
     )
 }
 
-fn short_title(title: &str) -> String {
-    if title.chars().count() <= MAX_TITLE_CHARS {
-        return title.to_string();
-    }
-    title.chars().take(MAX_TITLE_CHARS).chain(['…']).collect()
-}
-
-fn when(at_ms: i64) -> String {
-    let Some(time) = Local.timestamp_millis_opt(at_ms).single() else {
-        return "unknown".to_string();
-    };
-    let minutes = (Local::now() - time).num_minutes();
-    let ago = match minutes {
-        ..60 => format!("{} min ago", minutes.max(0)),
-        60..2880 => format!("{} hours ago", minutes / 60),
-        _ => format!("{} days ago", minutes / 1440),
-    };
-    format!("{} ({ago})", time.format("%Y-%m-%d %H:%M"))
-}
-
-fn heading(color: &str, title: &str) -> String {
+pub fn heading(color: &str, title: &str) -> String {
     let title = paint(&format!("{};{color}", style::BOLD), title);
     if style::enabled() {
         format!("{} {title}", paint(color, "●"))

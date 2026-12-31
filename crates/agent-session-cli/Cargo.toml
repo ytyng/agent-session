@@ -9,6 +9,10 @@ publish.workspace = true
 name = "agent-session-cwd"
 path = "src/cwd.rs"
 
+[[bin]]
+name = "agent-session-local"
+path = "src/local.rs"
+
 [dependencies]
 agent-session-core.workspace = true
 anyhow.workspace = true

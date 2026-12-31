@@ -34,6 +34,12 @@ pub fn printable(text: &str) -> String {
     text.chars().filter(|c| !c.is_control()).collect()
 }
 
+/// The text as one line of at most `max` characters.
+pub fn one_line(text: &str, max: usize) -> String {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    printable(&words.join(" ")).chars().take(max).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

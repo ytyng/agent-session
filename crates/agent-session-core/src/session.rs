@@ -17,7 +17,15 @@ pub struct Description {
     pub last_ms: Option<i64>,
     pub non_interactive: bool,
     pub archived: bool,
-    pub running_pid: Option<u64>,
+    pub running: Option<Running>,
+}
+
+/// The process that has a session open.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct Running {
+    pub pid: u64,
+    /// `busy`, `idle` and so on. Codex does not tell.
+    pub status: Option<String>,
 }
 
 impl Session {

@@ -14,6 +14,10 @@ In the core:
 
 | File | Role |
 |---|---|
+| `conversation.rs` | Reads what the person and the agent said, without tool calls |
+| `search.rs` | Finds sessions by words |
+| `ask.rs` | Finds sessions with a question, through the local `claude` or `codex` |
+| `switch.rs` | Brings a running session to the front, or resumes a past one in Terminal |
 | `list.rs` | Lists the sessions of a folder. `Summary` is what every tool shows of a session |
 | `work.rs` | Runs the search for the authors of unfinished work. `Report` is for the CLI, `View` is the same for the window |
 | `git.rs` | Collects the unfinished work (diffs, branches, worktrees) from Git |
@@ -25,8 +29,8 @@ In the core:
 
 `apps/desktop/src/api.ts` repeats the shapes of `Summary` and `View` by hand. Change both together.
 
-`agent-session-local` (all sessions of this machine, with search and switching) and `agent-session-remote` (sessions of
-remote hosts) are planned as more binaries on the same core and more views of the same app.
+`agent-session-remote` (sessions of remote hosts) is planned as one more binary on the same core and one more view of the
+same app.
 
 ## The logs
 
@@ -35,7 +39,7 @@ Both formats are private and can change with an update of the agent.
 - Claude Code: `~/.claude/projects/<cwd with symbols as ->/<session>.jsonl` and `<session>/subagents/*.jsonl`
   - Edits by Bash are in `toolUseResult.bashEditDiff`, commits in `toolUseResult.gitOperation`
   - `~/.claude/sessions/*.json` has the open sessions and their pid
-- Codex: `~/.codex/sessions/**/rollout-*.jsonl` (old ones `.jsonl.zst`) and `archived_sessions/`
+- Codex (keeps the log of an open session open, which is how a running one is found): `~/.codex/sessions/**/rollout-*.jsonl` (old ones `.jsonl.zst`) and `archived_sessions/`
   - Edits are `FileChange` of `item_completed`, shell commands are `CommandExecution`
 
 `CLAUDE_CONFIG_DIR` / `CODEX_HOME` are used when set.
@@ -52,6 +56,15 @@ Both formats are private and can change with an update of the agent.
 - An operation without a result is the last work before a restart: keep it. Drop the ones that were refused
 - Creating a branch is not evidence of writing its uncommitted changes (`created_branch`)
 - The log folder name of Claude Code writes `/`, `.` and `-` the same way, so compare the cwd in the log as well
+
+## Rules
+
+- The agent in `ask.rs` reads text that anyone can have written into a conversation. Keep it without tools, settings,
+  hooks and MCP servers
+- The page names a session by its id. Do not add a command that takes a shell command or a path from the page
+- `git.rs` must not run commands from the settings of a repository (`repository_filters`, `core.fsmonitor`,
+  `log.showSignature`). Not covered: filters in the settings of a submodule, which Git itself reads for the diff of the
+  parent
 
 ## Commands
 

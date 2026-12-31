@@ -12,7 +12,7 @@ use serde::Serialize;
 use crate::evidence::{self, Evidence, Matcher, Target};
 use crate::git::{self, Branch, FileChange, Repo, Worktree};
 use crate::list::Summary;
-use crate::session::{self, Session};
+use crate::session::{self, Running, Session};
 use crate::text::{count, display_path, printable};
 use crate::trace::{Agent, LineFilter, Trace};
 use crate::{claude, codex, real_path};
@@ -26,7 +26,8 @@ pub struct Report<'a> {
     pub oldest_claude_log: Option<i64>,
     claude_dir: &'a Path,
     codex_names: HashMap<String, String>,
-    running: HashMap<String, u64>,
+    claude_running: HashMap<String, Running>,
+    codex_running: HashMap<String, Running>,
 }
 
 impl Report<'_> {
@@ -34,10 +35,10 @@ impl Report<'_> {
     pub fn describe(&self, session: &Session) -> Option<Summary> {
         let file = session.main_file();
         let info = match session.agent {
-            Agent::Claude => claude::describe(self.claude_dir, file, &session.id, &self.running),
-            Agent::Codex => codex::describe(file, self.codex_names.get(&session.id)),
+            Agent::Claude => claude::describe(self.claude_dir, file, &session.id, &self.claude_running),
+            Agent::Codex => codex::describe(file, self.codex_names.get(&session.id), &self.codex_running),
         }?;
-        Some(Summary::new(session.agent, &session.id, info))
+        Some(Summary::new(session.agent, &session.id, file, info))
     }
 
     /// Branches with nothing of their own that are not checked out anywhere.
@@ -100,7 +101,8 @@ pub fn analyze<R>(path: &Path, show: impl FnOnce(&Report) -> R) -> Result<R> {
             .filter_map(|file| git::millis(fs::metadata(file).ok()?.modified().ok()?))
             .min(),
         codex_names: codex::thread_names(&codex_dir),
-        running: claude::running(&claude_dir),
+        claude_running: claude::running(&claude_dir),
+        codex_running: codex::running(),
         claude_dir: &claude_dir,
     }))
 }
