@@ -157,7 +157,17 @@ jobs:
         with:
           name: unsigned-app
           path: ${{ runner.temp }}/unsigned
-      - run: tar -C "$RUNNER_TEMP" -xf "$RUNNER_TEMP/unsigned/app.tar"
+      # The archive comes from the job that ran the code of the dependencies: it gets a folder of its own, and no links,
+      # which could lead the steps below to other files. The app has none
+      - name: Unpack the app
+        run: |
+          mkdir "$RUNNER_TEMP/app"
+          tar -C "$RUNNER_TEMP/app" -xf "$RUNNER_TEMP/unsigned/app.tar" "Agent Session.app"
+          odd=$(find "$RUNNER_TEMP/app" ! -type f ! -type d)
+          if [ -n "$odd" ]; then
+            echo "::error::unexpected files in the app: ${odd}"
+            exit 1
+          fi
 
       # In a keychain of its own that goes away with the runner
       - name: Import the Apple certificate
@@ -166,14 +176,15 @@ jobs:
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
         run: |
           KEYCHAIN_PASSWORD=$(openssl rand -base64 24)
-          echo "$APPLE_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          CERTIFICATE="$(mktemp -d)/certificate.p12"
+          echo "$APPLE_CERTIFICATE" | base64 --decode > "$CERTIFICATE"
           security create-keychain -p "$KEYCHAIN_PASSWORD" build.keychain
           security default-keychain -s build.keychain
           security unlock-keychain -p "$KEYCHAIN_PASSWORD" build.keychain
           security set-keychain-settings -t 3600 -u build.keychain
-          security import "$RUNNER_TEMP/certificate.p12" -k build.keychain \
+          security import "$CERTIFICATE" -k build.keychain \
             -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
-          rm "$RUNNER_TEMP/certificate.p12"
+          rm "$CERTIFICATE"
           security set-key-partition-list -S apple-tool:,apple:,codesign: \
             -s -k "$KEYCHAIN_PASSWORD" build.keychain
           # codesign looks in the search list, not in the default keychain
@@ -188,7 +199,7 @@ jobs:
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           VERSION: ${{ needs.plan.outputs.version }}
-        run: bash scripts/sign-app.sh "$RUNNER_TEMP/Agent Session.app" "$RUNNER_TEMP/agent-session_${VERSION}_universal.dmg"
+        run: bash scripts/sign-app.sh "$RUNNER_TEMP/app/Agent Session.app" "$RUNNER_TEMP/agent-session_${VERSION}_universal.dmg"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
