@@ -82,3 +82,17 @@ Dependencies must be at least 7 days old, also the indirect ones in `Cargo.lock`
 `@tauri-apps/cli` on the minor version of the `tauri` crate: `tauri build` refuses a mismatch.
 
 New comments and documents are in English. Comments that came with the original code are still in Japanese.
+
+## Release
+
+The version in `[workspace.package]` of `Cargo.toml` is the only one. When a version that is not released yet reaches
+`main`, `.github/workflows/release.yml` tests, builds, signs, notarizes and publishes it. `scripts/release.sh
+[patch|minor|major]` raises it and pushes. A push with a released version builds nothing, so raise the version to ship a
+fix. Do not create the tag by hand.
+
+- Repository secrets: `APPLE_CERTIFICATE` (base64 of the .p12), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`,
+  `APPLE_ID`, `APPLE_PASSWORD` (app-specific), `APPLE_TEAM_ID`
+- The released app has the command line tools in `Contents/MacOS` (`tauri.release.conf.json`)
+- After a change of the dependencies run `scripts/generate-third-party-notices.sh` and commit the result
+- actionlint does not know `concurrency.queue`; it is valid
+- macOS only: the core uses Unix calls, `ps` and `lsof`

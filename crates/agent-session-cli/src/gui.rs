@@ -10,7 +10,7 @@ const IN_BUNDLE: &str = "Agent Session.app/Contents/MacOS/agent-session-gui";
 
 /// Opens the desktop app and returns at once. `view` is the name of the tool, which the app reads as its first argument.
 pub fn open(view: &str, args: &[&OsStr]) -> Result<()> {
-    let binary = find().context("Agent Session.app is not installed; run deploy.sh in the agent-session repository")?;
+    let binary = find().context("Agent Session.app is not installed; see https://github.com/ytyng/agent-session")?;
     Command::new(&binary)
         .arg(view)
         .args(args)

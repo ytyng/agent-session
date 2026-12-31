@@ -88,9 +88,20 @@ when Claude Code answers, and the other way round.
 
 ## Install
 
+Download the dmg from [Releases](https://github.com/ytyng/agent-session/releases) and put `Agent Session.app` into
+`/Applications`. The command line tools are inside it; link them into a folder of your `PATH`:
+
 ```
-./deploy.sh
+ln -s "/Applications/Agent Session.app/Contents/MacOS/agent-session-"{cwd,local} /usr/local/bin/
 ```
 
-Builds everything, puts the commands into `~/home-files/bin` (`BIN_DIR` changes it) and `Agent Session.app` into
-`~/Applications`. It needs Rust, Node.js and pnpm.
+Or build it yourself, with Rust, Node.js and pnpm. This puts the commands into `~/home-files/bin` (`BIN_DIR` changes it)
+and the app into `~/Applications`:
+
+```
+BIN_DIR=~/bin ./deploy.sh
+```
+
+## License
+
+MIT. The licenses of the bundled libraries are in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).

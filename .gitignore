@@ -3,3 +3,4 @@ node_modules/
 dist/
 gen/
 .DS_Store
+/apps/desktop/src-tauri/binaries/

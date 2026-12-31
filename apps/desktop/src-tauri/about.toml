@@ -1,0 +1,35 @@
+# cargo-about configuration, read by scripts/generate-third-party-notices.sh.
+# Only crates that ship in the distributed builds are covered: build and test dependencies, and crates
+# that only land in targets we do not distribute, are left out.
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "Unlicense",
+    "0BSD",
+    "MIT-0",
+    "CC0-1.0",
+    "BSL-1.0",
+    "MPL-2.0",
+]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+targets = ["aarch64-apple-darwin", "x86_64-apple-darwin"]
+
+# The crates of this repository (publish = false) are not third-party.
+[private]
+ignore = true
+
+# cargo-about would embed a whole source file as the license text of this crate. The checksum is the sha256 of the file.
+[schemars_derive.clarify]
+license = "MIT"
+
+[[schemars_derive.clarify.files]]
+path = "LICENSE"
+license = "MIT"
+checksum = "1954992a2b32e8a2af24a4c11b726902e344c1934b947a77f04d404908f8db30"
