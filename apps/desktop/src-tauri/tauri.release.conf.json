@@ -1,7 +1,4 @@
 {
-  "build": {
-    "beforeBuildCommand": ""
-  },
   "bundle": {
     "externalBin": ["binaries/agent-session-cwd", "binaries/agent-session-local"],
     "resources": {

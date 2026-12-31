@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Builds the page and the command line tools that go into the released app (tauri.release.conf.json). Apart from
-# `tauri build`, because that one gets the Apple password in its environment, which npm packages must not see.
+# Builds the universal app with the command line tools inside. It is not signed for other Macs: sign-app.sh does that.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -20,4 +19,5 @@ for tool in "${TOOLS[@]}"; do
   lipo -create "${ARCHS[@]/#/${BINARIES}/${tool}-}" -output "${BINARIES}/${tool}-universal-apple-darwin"
 done
 
-pnpm -C apps/desktop build
+pnpm -C apps/desktop exec tauri build --target universal-apple-darwin --bundles app \
+  --config src-tauri/tauri.release.conf.json

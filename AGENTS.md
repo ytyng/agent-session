@@ -93,6 +93,8 @@ fix. Do not create the tag by hand.
 - Repository secrets: `APPLE_CERTIFICATE` (base64 of the .p12), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`,
   `APPLE_ID`, `APPLE_PASSWORD` (app-specific), `APPLE_TEAM_ID`
 - The released app has the command line tools in `Contents/MacOS` (`tauri.release.conf.json`)
+- `scripts/build-app.sh` runs the code of all dependencies, so it stays in a job without secrets; `scripts/sign-app.sh`
+  uses only macOS tools
 - After a change of the dependencies run `scripts/generate-third-party-notices.sh` and commit the result
 - actionlint does not know `concurrency.queue`; it is valid
 - macOS only: the core uses Unix calls, `ps` and `lsof`
